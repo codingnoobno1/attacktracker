@@ -1,0 +1,43 @@
+version: "3.9"
+
+services:
+  # 1. Cowrie SSH/Telnet Honeypot (captures brute-force & malware dropper commands)
+  cowrie:
+    image: cowrie/cowrie:latest
+    container_name: sentinel-cowrie
+    restart: unless-stopped
+    ports:
+      - "2222:2222"
+      - "2223:2223"
+    volumes:
+      - cowrie_logs:/cowrie/cowrie-git/var/log/cowrie
+
+  # 2. CandyJar HTTP/API Decoy Honeypot (detects curl, siege, DoS, web exploits)
+  candyjar:
+    build: ./candyjar
+    container_name: sentinel-candyjar
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - BACKEND_INGEST_URL=http://host.docker.internal:8000/api/ingest
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # 3. Cowrie / T-Pot JSON Log Forwarder -> Sentinel-Map Backend
+  log-forwarder:
+    build: ./forwarder
+    container_name: sentinel-log-forwarder
+    restart: unless-stopped
+    depends_on:
+      - cowrie
+    environment:
+      - COWRIE_LOG_PATH=/logs/cowrie.json
+      - BACKEND_INGEST_URL=http://host.docker.internal:8000/api/ingest
+    volumes:
+      - cowrie_logs:/logs:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  cowrie_logs:
