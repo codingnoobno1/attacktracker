@@ -1,0 +1,36 @@
+#!/bin/bash
+# Cloud-Init Provisioner: Installs Sentinel-Map Read-Only Python VM Tracker Server
+# Runs as a hardened systemd service exposing /health and /status on port ${tracker_port}.
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y python3
+
+mkdir -p /opt/sentinel-vm-tracker
+
+cat <<'PYEOF' > /opt/sentinel-vm-tracker/server.py
+${server_py_content}
+PYEOF
+
+cat <<EOF > /etc/systemd/system/sentinel-vm-tracker.service
+[Unit]
+Description=Sentinel-Map Read-Only Azure VM Tracker Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="VM_NAME=${vm_name}"
+Environment="AZURE_REGION=${azure_region}"
+Environment="TRACKER_PORT=${tracker_port}"
+ExecStart=/usr/bin/python3 /opt/sentinel-vm-tracker/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now sentinel-vm-tracker.service

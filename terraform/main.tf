@@ -13,66 +13,103 @@ provider "azurerm" {
   subscription_id = var.subscription_id
 }
 
-# Resource Group per Azure Region so temporary runners can be deployed & destroyed cleanly
-resource "azurerm_resource_group" "runner_rg" {
-  for_each = var.runners
-  name     = "rg-sentinel-runner-${each.key}"
+# Resource Group per Azure region (5 global regions by default)
+resource "azurerm_resource_group" "vm_rg" {
+  for_each = var.azure_vms
+  name     = "rg-sentinel-vm-${each.key}"
   location = each.value.location
   tags = {
-    project     = "sentinel-map-exhibition"
-    temporary   = "true"
-    attack_role = each.value.tool
+    project = "sentinel-map-enterprise"
+    role    = "vm-tracker-node"
+    region  = each.value.location
   }
 }
 
-resource "azurerm_virtual_network" "runner_vnet" {
-  for_each            = var.runners
-  name                = "vnet-runner-${each.key}"
-  address_space       = ["10.50.0.0/16"]
-  location            = azurerm_resource_group.runner_rg[each.key].location
-  resource_group_name = azurerm_resource_group.runner_rg[each.key].name
+resource "azurerm_virtual_network" "vm_vnet" {
+  for_each            = var.azure_vms
+  name                = "vnet-sentinel-${each.key}"
+  address_space       = ["10.60.0.0/16"]
+  location            = azurerm_resource_group.vm_rg[each.key].location
+  resource_group_name = azurerm_resource_group.vm_rg[each.key].name
 }
 
-resource "azurerm_subnet" "runner_subnet" {
-  for_each             = var.runners
-  name                 = "snet-runner-${each.key}"
-  resource_group_name  = azurerm_resource_group.runner_rg[each.key].name
-  virtual_network_name = azurerm_virtual_network.runner_vnet[each.key].name
-  address_prefixes     = ["10.50.1.0/24"]
+resource "azurerm_subnet" "vm_subnet" {
+  for_each             = var.azure_vms
+  name                 = "snet-sentinel-${each.key}"
+  resource_group_name  = azurerm_resource_group.vm_rg[each.key].name
+  virtual_network_name = azurerm_virtual_network.vm_vnet[each.key].name
+  address_prefixes     = ["10.60.1.0/24"]
 }
 
-resource "azurerm_public_ip" "runner_pip" {
-  for_each            = var.runners
-  name                = "pip-runner-${each.key}"
-  location            = azurerm_resource_group.runner_rg[each.key].location
-  resource_group_name = azurerm_resource_group.runner_rg[each.key].name
+resource "azurerm_network_security_group" "vm_nsg" {
+  for_each            = var.azure_vms
+  name                = "nsg-sentinel-${each.key}"
+  location            = azurerm_resource_group.vm_rg[each.key].location
+  resource_group_name = azurerm_resource_group.vm_rg[each.key].name
+
+  security_rule {
+    name                       = "AllowSSHFromAdmin"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "22"
+    source_address_prefix      = var.allowed_admin_cidr
+    destination_address_prefix = "*"
+  }
+
+  security_rule {
+    name                       = "AllowVMTrackerStatus"
+    priority                   = 110
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = tostring(var.vm_tracker_port)
+    source_address_prefix      = var.allowed_admin_cidr
+    destination_address_prefix = "*"
+  }
+}
+
+resource "azurerm_public_ip" "vm_pip" {
+  for_each            = var.azure_vms
+  name                = "pip-sentinel-${each.key}"
+  location            = azurerm_resource_group.vm_rg[each.key].location
+  resource_group_name = azurerm_resource_group.vm_rg[each.key].name
   allocation_method   = "Static"
   sku                 = "Standard"
 }
 
-resource "azurerm_network_interface" "runner_nic" {
-  for_each            = var.runners
-  name                = "nic-runner-${each.key}"
-  location            = azurerm_resource_group.runner_rg[each.key].location
-  resource_group_name = azurerm_resource_group.runner_rg[each.key].name
+resource "azurerm_network_interface" "vm_nic" {
+  for_each            = var.azure_vms
+  name                = "nic-sentinel-${each.key}"
+  location            = azurerm_resource_group.vm_rg[each.key].location
+  resource_group_name = azurerm_resource_group.vm_rg[each.key].name
 
   ip_configuration {
     name                          = "internal"
-    subnet_id                     = azurerm_subnet.runner_subnet[each.key].id
+    subnet_id                     = azurerm_subnet.vm_subnet[each.key].id
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = azurerm_public_ip.runner_pip[each.key].id
+    public_ip_address_id          = azurerm_public_ip.vm_pip[each.key].id
   }
 }
 
-resource "azurerm_linux_virtual_machine" "runner_vm" {
-  for_each            = var.runners
-  name                = "tf-runner-azure-${each.key}"
-  resource_group_name = azurerm_resource_group.runner_rg[each.key].name
-  location            = azurerm_resource_group.runner_rg[each.key].location
+resource "azurerm_network_interface_security_group_association" "vm_nic_nsg" {
+  for_each                  = var.azure_vms
+  network_interface_id      = azurerm_network_interface.vm_nic[each.key].id
+  network_security_group_id = azurerm_network_security_group.vm_nsg[each.key].id
+}
+
+resource "azurerm_linux_virtual_machine" "tracked_vm" {
+  for_each            = var.azure_vms
+  name                = "sentinel-vm-${each.key}"
+  resource_group_name = azurerm_resource_group.vm_rg[each.key].name
+  location            = azurerm_resource_group.vm_rg[each.key].location
   size                = var.vm_size
   admin_username      = "azureuser"
   network_interface_ids = [
-    azurerm_network_interface.runner_nic[each.key].id,
+    azurerm_network_interface.vm_nic[each.key].id,
   ]
 
   admin_ssh_key {
@@ -92,19 +129,16 @@ resource "azurerm_linux_virtual_machine" "runner_vm" {
     version   = "latest"
   }
 
-  # Temporary authorized attack-simulation script strictly targeting your own honeypot IP
-  custom_data = base64encode(templatefile("${path.module}/cloud-init/runner-init.sh.tftpl", {
-    honeypot_ip       = var.honeypot_target_ip
-    honeypot_http_port = var.honeypot_http_port
+  custom_data = base64encode(templatefile("${path.module}/cloud-init/vm-tracker-init.sh.tftpl", {
+    vm_name           = "sentinel-vm-${each.key}"
     azure_region      = each.value.location
-    vm_name           = "tf-runner-azure-${each.key}"
-    tool              = each.value.tool
-    duration_minutes  = var.duration_minutes
+    tracker_port      = var.vm_tracker_port
+    server_py_content = file("${path.module}/vm-tracker-server/server.py")
   }))
 
   tags = {
-    project   = "sentinel-map-exhibition"
-    temporary = "true"
-    tool      = each.value.tool
+    project = "sentinel-map-enterprise"
+    role    = "vm-tracker-node"
+    region  = each.value.location
   }
 }

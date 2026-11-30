@@ -1,58 +1,57 @@
 variable "subscription_id" {
-  description = "Azure Subscription ID for deploying temporary exhibition runners"
+  description = "Azure Subscription ID for deploying the 5-region tracked VM fleet"
   type        = string
-}
-
-variable "honeypot_target_ip" {
-  description = "Public IP address of YOUR OWN honeypot server (CandyJar / T-Pot / Cowrie)"
-  type        = string
-}
-
-variable "honeypot_http_port" {
-  description = "HTTP port exposed by your CandyJar / T-Pot honeypot"
-  type        = number
-  default     = 8080
 }
 
 variable "ssh_public_key" {
-  description = "Your SSH public key (contents of ~/.ssh/id_rsa.pub or id_ed25519.pub)"
+  description = "SSH public key for administrative access (e.g. ~/.ssh/id_ed25519.pub)"
   type        = string
 }
 
+variable "allowed_admin_cidr" {
+  description = "CIDR block allowed to reach SSH (22) and the Python VM Tracker port (e.g. your public IP /32)"
+  type        = string
+  default     = "0.0.0.0/0"
+}
+
+variable "vm_tracker_port" {
+  description = "TCP port for the read-only Python VM Tracker HTTP status server"
+  type        = number
+  default     = 9000
+}
+
 variable "vm_size" {
-  description = "Azure VM SKU (Standard_B1s is cheapest for temporary demos)"
+  description = "Azure VM SKU (Standard_B1s is cost-effective for telemetry nodes)"
   type        = string
   default     = "Standard_B1s"
 }
 
-variable "duration_minutes" {
-  description = "Auto-stop safety timer in minutes so runners never loop indefinitely"
-  type        = number
-  default     = 20
-}
-
-variable "runners" {
-  description = "Map of temporary Azure regions and their assigned authorized simulation tool"
+variable "azure_vms" {
+  description = "5 global Azure regions for the tracked VM fleet (US East, Europe, India, Japan, Southeast Asia)"
   type = map(object({
     location = string
-    tool     = string # "curl" or "siege"
+    label    = string
   }))
   default = {
     eastus = {
       location = "eastus"
-      tool     = "curl"
+      label    = "US East (Virginia)"
     }
     westeurope = {
       location = "westeurope"
-      tool     = "siege"
+      label    = "West Europe (Amsterdam)"
     }
     centralindia = {
       location = "centralindia"
-      tool     = "curl"
+      label    = "Central India (Pune)"
     }
     japaneast = {
       location = "japaneast"
-      tool     = "siege"
+      label    = "Japan East (Tokyo)"
+    }
+    southeastasia = {
+      location = "southeastasia"
+      label    = "Southeast Asia (Singapore)"
     }
   }
 }

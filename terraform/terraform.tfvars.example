@@ -1,6 +1,6 @@
-# Copy this file to terraform.tfvars and fill in your values before running `terraform apply`
+# Copy this file to terraform.tfvars and fill in your Azure values
 subscription_id    = "00000000-0000-0000-0000-000000000000"
-honeypot_target_ip = "203.0.113.10" # Replace with YOUR honeypot's public IP
-honeypot_http_port = 8080
 ssh_public_key     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... your-email@example.com"
-duration_minutes   = 15
+allowed_admin_cidr = "YOUR.PUBLIC.IP.ADDR/32"
+vm_tracker_port    = 9000
+vm_size            = "Standard_B1s"
