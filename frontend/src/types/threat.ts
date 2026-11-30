@@ -27,6 +27,22 @@ export interface ThreatTelemetry {
   requests_per_sec: number;
 }
 
+export interface ThreatLogging {
+  raw_log: string;
+  is_malicious: boolean;
+  alert_level: "ALERT" | "INFO";
+  indicators: string[];
+}
+
+export interface KillChainStep {
+  step_number: number;
+  stage: string;
+  action: string;
+  evidence: string;
+  intent: string;
+  risk: "low" | "medium" | "high" | "critical";
+}
+
 export interface ThreatDetection {
   attack_type: string;
   display_label: string;
@@ -37,6 +53,10 @@ export interface ThreatDetection {
   mitre_tactic: string;
   behavior_signature: string;
   color: string;
+  intent_summary: string;
+  damage_assessment: string[];
+  recommended_mitigation: string;
+  kill_chain_steps: KillChainStep[];
 }
 
 export interface AttackEvent {
@@ -47,15 +67,35 @@ export interface AttackEvent {
   honeypot: string;
   protocol: string;
   telemetry: ThreatTelemetry;
+  logging: ThreatLogging;
   detection: ThreatDetection;
+}
+
+export interface AttackBreakdownItem {
+  attack_type: string;
+  label: string;
+  color: string;
+  count: number;
+}
+
+export interface SensorSummary {
+  name: string;
+  total_events: number;
+  critical_events: number;
+  malicious_logs: number;
+  last_seen: string;
+  protocols: string[];
 }
 
 export interface StatsSnapshot {
   total_events: number;
   unique_attackers: number;
   critical_threats: number;
-  by_attack_type: Record<string, number>;
-  by_honeypot: Record<string, number>;
+  malicious_logs: number;
+  avg_threat_score: number;
+  active_sensors: number;
+  attack_breakdown: AttackBreakdownItem[];
+  sensors: SensorSummary[];
   top_regions: { region: string; count: number }[];
   target: ThreatTarget;
 }

@@ -525,7 +525,7 @@ export default function AttackGlobe3D({
           </span>
         </div>
         <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200/80 bg-white/90 px-3 py-1 text-[11px] font-mono text-slate-600 shadow-sm">
-          <span>Sensors: T-Pot • Cowrie • CandyJar</span>
+          <span>{target.name}</span>
         </div>
       </div>
 

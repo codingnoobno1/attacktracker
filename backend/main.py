@@ -1,7 +1,8 @@
 """
 Sentinel-Map Enterprise Backend (FastAPI + WebSockets + SQLite Forensic Store).
 100% real-telemetry architecture: ingests live events from Cowrie, CandyJar,
-T-Pot, Suricata, and multi-region Azure Terraform runners. Zero synthetic data.
+T-Pot, Suricata, and multi-region Azure Terraform runners. Zero synthetic data
+and zero hardcoded sensor lists.
 """
 from __future__ import annotations
 
@@ -88,8 +89,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Sentinel-Map Enterprise Threat Telemetry API",
-    version="2.0.0",
-    description="Real-time honeypot telemetry ingestion, behavioral malware detection, and forensic storage.",
+    version="2.1.0",
+    description="Real-time honeypot telemetry ingestion, kill-chain intent & damage analysis, and SIEM logging.",
     lifespan=lifespan,
 )
 
@@ -117,6 +118,7 @@ class IngestEventRequest(BaseModel):
     user_agent: Optional[str] = Field(default=None, max_length=512)
     http_path: Optional[str] = Field(default=None, max_length=1024)
     command: Optional[str] = Field(default=None, max_length=2048)
+    raw_log: Optional[str] = Field(default=None, max_length=4096)
     requests_per_sec: Optional[float] = Field(default=None, ge=0.0, le=100000.0)
 
 
@@ -124,13 +126,49 @@ class BatchIngestRequest(BaseModel):
     events: list[IngestEventRequest] = Field(..., min_length=1, max_length=200)
 
 
+def build_siem_log_line(
+    timestamp: str,
+    honeypot: str,
+    protocol: str,
+    src_ip: str,
+    region_label: str,
+    detection_type: str,
+    mitre_id: str,
+    raw: dict[str, Any],
+) -> str:
+    if raw.get("raw_log"):
+        return str(raw["raw_log"]).strip()
+    parts = [
+        f"[{timestamp}]",
+        f"sensor={honeypot}",
+        f"proto={protocol.upper()}",
+        f"src={src_ip}",
+        f"region=\"{region_label}\"",
+        f"classification={detection_type}",
+        f"mitre={mitre_id}",
+    ]
+    if raw.get("http_path"):
+        parts.append(f"path=\"{raw['http_path']}\"")
+    if raw.get("user_agent"):
+        parts.append(f"ua=\"{raw['user_agent'][:80]}\"")
+    if raw.get("command"):
+        parts.append(f"cmd=\"{raw['command'][:160]}\"")
+    if raw.get("requests_per_sec"):
+        parts.append(f"rps={raw['requests_per_sec']}")
+    return " ".join(parts)
+
+
 async def process_and_broadcast(raw: dict[str, Any]) -> dict[str, Any]:
     src_ip = raw["src_ip"].strip()
+    timestamp = datetime.now(timezone.utc).isoformat()
+    honeypot = raw.get("honeypot", "CandyJar").strip() or "CandyJar"
+    protocol = (raw.get("protocol", "HTTP").strip() or "HTTP").upper()
+
     loc = await geoip.resolve(src_ip, azure_region=raw.get("azure_region"))
     detection = detector.classify(
         src_ip=src_ip,
-        honeypot=raw.get("honeypot", "CandyJar"),
-        protocol=raw.get("protocol", "HTTP"),
+        honeypot=honeypot,
+        protocol=protocol,
         tool_hint=raw.get("tool_hint"),
         user_agent=raw.get("user_agent"),
         command=raw.get("command"),
@@ -138,9 +176,20 @@ async def process_and_broadcast(raw: dict[str, Any]) -> dict[str, Any]:
         requests_per_sec=raw.get("requests_per_sec"),
     )
 
+    raw_log_line = build_siem_log_line(
+        timestamp=timestamp,
+        honeypot=honeypot,
+        protocol=protocol,
+        src_ip=loc.ip,
+        region_label=loc.region_label,
+        detection_type=detection.attack_type,
+        mitre_id=detection.mitre_id,
+        raw=raw,
+    )
+
     event = {
         "id": str(uuid.uuid4())[:12],
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": timestamp,
         "source": {
             "ip": loc.ip,
             "lat": loc.lat,
@@ -154,13 +203,19 @@ async def process_and_broadcast(raw: dict[str, Any]) -> dict[str, Any]:
             "vm_name": raw.get("vm_name") or f"host-{loc.ip.replace('.', '-')}",
         },
         "target": HONEYPOT_TARGET,
-        "honeypot": raw.get("honeypot", "CandyJar"),
-        "protocol": raw.get("protocol", "HTTP").upper(),
+        "honeypot": honeypot,
+        "protocol": protocol,
         "telemetry": {
             "user_agent": raw.get("user_agent") or "",
             "http_path": raw.get("http_path") or "",
             "command": raw.get("command") or "",
             "requests_per_sec": round(float(raw.get("requests_per_sec") or 1.0), 1),
+        },
+        "logging": {
+            "raw_log": raw_log_line,
+            "is_malicious": detection.is_malicious_log,
+            "alert_level": "ALERT" if detection.is_malicious_log else "INFO",
+            "indicators": detection.malicious_indicators,
         },
         "detection": {
             "attack_type": detection.attack_type,
@@ -172,6 +227,10 @@ async def process_and_broadcast(raw: dict[str, Any]) -> dict[str, Any]:
             "mitre_tactic": detection.mitre_tactic,
             "behavior_signature": detection.behavior_signature,
             "color": detection.color,
+            "intent_summary": detection.intent_summary,
+            "damage_assessment": detection.damage_assessment,
+            "recommended_mitigation": detection.recommended_mitigation,
+            "kill_chain_steps": detection.kill_chain_steps,
         },
     }
 
@@ -187,15 +246,17 @@ async def health() -> dict[str, Any]:
     return {
         "status": "healthy",
         "service": "sentinel-map-enterprise",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "ws_clients": len(manager.active_connections),
         "stored_events": stats["total_events"],
+        "malicious_logs": stats["malicious_logs"],
+        "active_sensors": stats["active_sensors"],
         "api_key_required": bool(API_KEY),
     }
 
 
 @app.get("/api/snapshot")
-async def snapshot(limit: int = Query(default=60, ge=1, le=200)) -> dict[str, Any]:
+async def snapshot(limit: int = Query(default=80, ge=1, le=200)) -> dict[str, Any]:
     return {
         "stats": store.get_stats(HONEYPOT_TARGET),
         "recent_events": store.query_events(limit=limit),
@@ -208,6 +269,7 @@ async def list_events(
     severity: Optional[str] = Query(default=None),
     attack_type: Optional[str] = Query(default=None),
     honeypot: Optional[str] = Query(default=None),
+    malicious_only: bool = Query(default=False),
     q: Optional[str] = Query(default=None),
 ) -> dict[str, Any]:
     events = store.query_events(
@@ -215,6 +277,7 @@ async def list_events(
         severity=severity,
         attack_type=attack_type,
         honeypot=honeypot,
+        malicious_only=malicious_only,
         search=q,
     )
     return {"count": len(events), "events": events}
@@ -270,7 +333,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             {
                 "type": "init",
                 "stats": store.get_stats(HONEYPOT_TARGET),
-                "recent_events": store.query_events(limit=60),
+                "recent_events": store.query_events(limit=80),
             }
         )
         while True:
